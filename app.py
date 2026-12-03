@@ -1289,24 +1289,16 @@ def request_blood():
 # REQUEST STATUS
 # =========================================================
 
-@app.route(
-    "/request-status/<int:request_id>"
-)
+
+@app.route("/request-status/<int:request_id>")
+@login_required
 def request_status(request_id):
 
-    if "user_id" not in session:
-
-        return redirect(
-            url_for("login")
-        )
-
     conn = get_db_connection()
-    cursor = conn.cursor(
-        dictionary=True
-    )
+    cursor = conn.cursor(dictionary=True)
 
     try:
-
+        # Get blood request only if it belongs to the logged-in user
         cursor.execute(
             """
             SELECT
@@ -1320,23 +1312,25 @@ def request_status(request_id):
                 ON br.hospital_id = h.id
 
             WHERE br.id = %s
+              AND br.requester_id = %s
             """,
-            (request_id,)
+            (
+                request_id,
+                session["user_id"]
+            )
         )
 
         blood_request = cursor.fetchone()
 
+        # Request not found or does not belong to this user
         if not blood_request:
+            return "Blood request not found", 404
 
-            return (
-                "Blood request not found",
-                404
-            )
-
+        # Get donor response statistics
         cursor.execute(
             """
             SELECT
-                COUNT(*) AS total,
+                COUNT(*) AS total_responses,
 
                 SUM(
                     CASE
@@ -1344,15 +1338,7 @@ def request_status(request_id):
                         THEN 1
                         ELSE 0
                     END
-                ) AS accepted,
-
-                SUM(
-                    CASE
-                        WHEN response = 'pending'
-                        THEN 1
-                        ELSE 0
-                    END
-                ) AS pending,
+                ) AS accepted_count,
 
                 SUM(
                     CASE
@@ -1360,7 +1346,15 @@ def request_status(request_id):
                         THEN 1
                         ELSE 0
                     END
-                ) AS declined
+                ) AS declined_count,
+
+                SUM(
+                    CASE
+                        WHEN response = 'pending'
+                        THEN 1
+                        ELSE 0
+                    END
+                ) AS pending_count
 
             FROM donor_responses
 
@@ -1369,24 +1363,15 @@ def request_status(request_id):
             (request_id,)
         )
 
-        stats = cursor.fetchone()
-
-        total = stats["total"] or 0
-        accepted = stats["accepted"] or 0
-        pending = stats["pending"] or 0
-        declined = stats["declined"] or 0
+        response_stats = cursor.fetchone()
 
         return render_template(
             "request_status.html",
             blood_request=blood_request,
-            total=total,
-            accepted=accepted,
-            pending=pending,
-            declined=declined
+            response_stats=response_stats
         )
 
     finally:
-
         cursor.close()
         conn.close()
 
@@ -1591,31 +1576,23 @@ def hospital_register():
 # HOSPITAL LOGIN
 # =========================================================
 
-@app.route(
-    "/hospital-login",
-    methods=["GET", "POST"]
-)
+
+@app.route("/hospital-login", methods=["GET", "POST"])
 def hospital_login():
 
     if request.method == "POST":
 
-        email = request.form.get(
-            "email",
-            ""
-        ).strip()
+        email = request.form.get("email", "").strip().lower()
+        password = request.form.get("password", "")
 
-        password = request.form.get(
-            "password",
-            ""
-        )
+        if not email or not password:
+            flash("Please enter email and password.", "error")
+            return redirect(url_for("hospital_login"))
 
         conn = get_db_connection()
-        cursor = conn.cursor(
-            dictionary=True
-        )
+        cursor = conn.cursor(dictionary=True)
 
         try:
-
             cursor.execute(
                 """
                 SELECT *
@@ -1627,47 +1604,40 @@ def hospital_login():
 
             hospital = cursor.fetchone()
 
-            if hospital:
+            if not hospital:
+                flash("Invalid email or password.", "error")
+                return redirect(url_for("hospital_login"))
 
-                stored_password = hospital.get(
-                    "password"
+            if not check_password_hash(
+                hospital["password"],
+                password
+            ):
+                flash("Invalid email or password.", "error")
+                return redirect(url_for("hospital_login"))
+
+            # Check hospital verification status
+            if not hospital["is_verified"]:
+                flash(
+                    "Your hospital account is waiting for admin verification.",
+                    "warning"
                 )
+                return redirect(url_for("hospital_login"))
 
-                if stored_password:
+            # Login only verified hospitals
+            session.clear()
 
-                    try:
+            session["hospital_id"] = hospital["id"]
+            session["hospital_name"] = hospital["name"]
 
-                        valid = check_password_hash(
-                            stored_password,
-                            password
-                        )
+            flash("Login successful!", "success")
 
-                    except Exception:
-
-                        valid = False
-
-                    if valid:
-
-                        session["hospital_id"] = hospital["id"]
-                        session["hospital_name"] = hospital["name"]
-
-                        return redirect(
-                            url_for("hospital_dashboard")
-                        )
-
-            flash(
-                "Invalid hospital email or password.",
-                "error"
-            )
+            return redirect(url_for("hospital_dashboard"))
 
         finally:
-
             cursor.close()
             conn.close()
 
-    return render_template(
-        "hospital_login.html"
-    )
+    return render_template("hospital_login.html")
 
 
 # =========================================================
