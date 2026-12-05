@@ -11,7 +11,8 @@ from flask import (
     flash
 )
 
-import mysql.connector
+import psycopg
+from psycopg.rows import dict_row
 
 from werkzeug.security import (
     generate_password_hash,
@@ -29,27 +30,36 @@ load_dotenv()
 
 app = Flask(__name__)
 
-app.secret_key = os.getenv(
-    "LIFELINK_SECRET_KEY"
-)
+app.secret_key = os.getenv("LIFELINK_SECRET_KEY")
+if not app.secret_key:
+    raise RuntimeError("LIFELINK_SECRET_KEY environment variable is not set.")
+
+if os.getenv("RENDER") or os.getenv("FLASK_ENV") == "production":
+    app.config.update(
+        SESSION_COOKIE_SECURE=True,
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax"
+    )
 
 
 # =========================================================
 # DATABASE
 # =========================================================
 
-DB_PASSWORD = os.getenv(
-    "LIFELINK_DB_PASSWORD"
-)
-
+DATABASE_URL = os.getenv("DATABASE_URL")
 
 def get_db_connection():
+    if not DATABASE_URL:
+        raise RuntimeError(
+            "DATABASE_URL is not configured. Add your Supabase PostgreSQL connection string "
+            "in the hosting provider's environment variables."
+        )
 
-    return mysql.connector.connect(
-        host="localhost",
-        user="root",
-        password=DB_PASSWORD,
-        database="lifelink"
+    return psycopg.connect(
+        DATABASE_URL,
+        row_factory=dict_row,
+        sslmode="require",
+        connect_timeout=10
     )
 
 
@@ -442,7 +452,7 @@ def patient_register():
                 url_for("login")
             )
 
-        except mysql.connector.Error as e:
+        except psycopg.Error as e:
 
             conn.rollback()
 
@@ -489,9 +499,7 @@ def login():
         )
 
         conn = get_db_connection()
-        cursor = conn.cursor(
-            dictionary=True
-        )
+        cursor = conn.cursor()
 
         try:
 
@@ -571,9 +579,7 @@ def donor_dashboard():
     donor_id = session["user_id"]
 
     conn = get_db_connection()
-    cursor = conn.cursor(
-        dictionary=True
-    )
+    cursor = conn.cursor()
 
     try:
 
@@ -714,9 +720,7 @@ def toggle_availability():
     donor_id = session["user_id"]
 
     conn = get_db_connection()
-    cursor = conn.cursor(
-        dictionary=True
-    )
+    cursor = conn.cursor()
 
     try:
 
@@ -815,9 +819,7 @@ def respond_request(
     donor_id = session["user_id"]
 
     conn = get_db_connection()
-    cursor = conn.cursor(
-        dictionary=True
-    )
+    cursor = conn.cursor()
 
     try:
 
@@ -873,7 +875,7 @@ def respond_request(
 
             SET
                 response = %s,
-                responded_at = NOW()
+                responded_at = CURRENT_TIMESTAMP
 
             WHERE id = %s
               AND donor_id = %s
@@ -937,9 +939,7 @@ def find_blood():
         ).strip()
 
         conn = get_db_connection()
-        cursor = conn.cursor(
-            dictionary=True
-        )
+        cursor = conn.cursor()
 
         try:
 
@@ -992,9 +992,7 @@ def find_blood():
 def request_blood():
 
     conn = get_db_connection()
-    cursor = conn.cursor(
-        dictionary=True
-    )
+    cursor = conn.cursor()
 
     try:
 
@@ -1121,9 +1119,7 @@ def request_blood():
             )
 
         conn = get_db_connection()
-        cursor = conn.cursor(
-            dictionary=True
-        )
+        cursor = conn.cursor()
 
         try:
 
@@ -1188,6 +1184,7 @@ def request_blood():
                     %s,
                     %s
                 )
+                RETURNING id
                 """,
                 (
                     session["user_id"],
@@ -1201,7 +1198,7 @@ def request_blood():
                 )
             )
 
-            request_id = cursor.lastrowid
+            request_id = cursor.fetchone()["id"]
 
             # -------------------------------------------------
             # FIND MATCHING DONORS
@@ -1295,7 +1292,7 @@ def request_blood():
 def request_status(request_id):
 
     conn = get_db_connection()
-    cursor = conn.cursor(dictionary=True)
+    cursor = conn.cursor()
 
     try:
         # Get blood request only if it belongs to the logged-in user
@@ -1385,9 +1382,7 @@ def request_status(request_id):
 def my_requests():
 
     conn = get_db_connection()
-    cursor = conn.cursor(
-        dictionary=True
-    )
+    cursor = conn.cursor()
 
     try:
 
@@ -1590,7 +1585,7 @@ def hospital_login():
             return redirect(url_for("hospital_login"))
 
         conn = get_db_connection()
-        cursor = conn.cursor(dictionary=True)
+        cursor = conn.cursor()
 
         try:
             cursor.execute(
@@ -1651,9 +1646,7 @@ def hospital_dashboard():
     hospital_id = session["hospital_id"]
 
     conn = get_db_connection()
-    cursor = conn.cursor(
-        dictionary=True
-    )
+    cursor = conn.cursor()
 
     try:
 
@@ -1892,9 +1885,7 @@ def hospital_approve_request(
     hospital_id = session["hospital_id"]
 
     conn = get_db_connection()
-    cursor = conn.cursor(
-        dictionary=True
-    )
+    cursor = conn.cursor()
 
     try:
 
@@ -2185,9 +2176,7 @@ def admin_login():
             )
 
         conn = get_db_connection()
-        cursor = conn.cursor(
-            dictionary=True
-        )
+        cursor = conn.cursor()
 
         try:
 
@@ -2312,9 +2301,7 @@ def admin_verify_hospital(
 def admin_dashboard():
 
     conn = get_db_connection()
-    cursor = conn.cursor(
-        dictionary=True
-    )
+    cursor = conn.cursor()
 
     try:
 
@@ -2598,9 +2585,7 @@ def admin_dashboard():
 def admin_request_details(request_id):
 
     conn = get_db_connection()
-    cursor = conn.cursor(
-        dictionary=True
-    )
+    cursor = conn.cursor()
 
     try:
 
@@ -2760,4 +2745,4 @@ def admin_request_details(request_id):
 # =========================================================
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(host="0.0.0.0", port=int(os.getenv("PORT", 5000)), debug=False)
