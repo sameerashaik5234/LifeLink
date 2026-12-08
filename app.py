@@ -120,25 +120,52 @@ def donor_required(f):
     return decorated_function
 
 
-def hospital_required(f):
 
-    @wraps(f)
-    def decorated_function(*args, **kwargs):
+def hospital_required(func):
 
-        if "hospital_id" not in session:
+    @wraps(func)
+    def wrapper(*args, **kwargs):
 
-            flash(
-                "Please login as hospital.",
-                "error"
+        hospital_id = session.get("hospital_id")
+
+        if not hospital_id:
+            flash("Please login as a hospital.", "error")
+            return redirect(url_for("hospital_login"))
+
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        try:
+            cursor.execute(
+                """
+                SELECT id, name, is_verified
+                FROM hospitals
+                WHERE id = %s
+                """,
+                (hospital_id,)
             )
 
-            return redirect(
-                url_for("hospital_login")
-            )
+            hospital = cursor.fetchone()
 
-        return f(*args, **kwargs)
+            if not hospital or not hospital["is_verified"]:
+                session.pop("hospital_id", None)
+                session.pop("hospital_name", None)
 
-    return decorated_function
+                flash(
+                    "Hospital verification is required to access this page.",
+                    "warning"
+                )
+
+                return redirect(url_for("hospital_login"))
+
+        finally:
+            cursor.close()
+            conn.close()
+
+        return func(*args, **kwargs)
+
+    return wrapper
+
 
 
 def admin_required(f):
