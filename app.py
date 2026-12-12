@@ -1250,17 +1250,6 @@ def admin_dashboard():
 
 
 # =========================================================
-# RUN APPLICATION
-# =========================================================
-
-if __name__ == "__main__":
-
-    app.run(
-        debug=True
-    )
-
-
-# =========================================================
 # ADMIN REQUEST DETAILS
 # =========================================================
 
@@ -1351,4 +1340,15 @@ def admin_request_details(request_id):
         pending_donors=pending_donors,
         declined_donors=declined_donors,
         donor_responses=donor_responses
+    )
+
+
+# =========================================================
+# RUN APPLICATION
+# =========================================================
+
+if __name__ == "__main__":
+
+    app.run(
+        debug=True
     )
