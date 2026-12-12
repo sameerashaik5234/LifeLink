@@ -1258,3 +1258,97 @@ if __name__ == "__main__":
     app.run(
         debug=True
     )
+
+
+# =========================================================
+# ADMIN REQUEST DETAILS
+# =========================================================
+
+@app.route("/admin/request/<int:request_id>")
+def admin_request_details(request_id):
+
+    if "admin_id" not in session:
+        return redirect(url_for("admin_login"))
+
+    db = get_db_connection()
+    cursor = db.cursor(dictionary=True)
+
+    # Request, hospital and requester information
+    cursor.execute("""
+        SELECT
+            br.*,
+            h.name AS hospital_name,
+            h.email AS hospital_email,
+            h.phone AS hospital_phone,
+            h.address AS hospital_address,
+            h.city AS hospital_city,
+            h.is_verified AS hospital_verified,
+            u.name AS requester_name,
+            u.email AS requester_email,
+            u.phone AS requester_phone
+        FROM blood_requests br
+        LEFT JOIN hospitals h
+            ON br.hospital_id = h.id
+        LEFT JOIN users u
+            ON br.requester_id = u.id
+        WHERE br.id = %s
+    """, (request_id,))
+
+    blood_request = cursor.fetchone()
+
+    if not blood_request:
+        cursor.close()
+        db.close()
+        flash("Blood request not found.", "danger")
+        return redirect(url_for("admin_dashboard"))
+
+    # Donor response statistics
+    cursor.execute("""
+        SELECT
+            COUNT(*) AS total,
+            SUM(response = 'accepted') AS accepted,
+            SUM(response = 'pending') AS pending,
+            SUM(response = 'declined') AS declined
+        FROM donor_responses
+        WHERE request_id = %s
+    """, (request_id,))
+
+    stats = cursor.fetchone()
+
+    total_donors_notified = stats["total"] or 0
+    accepted_donors = stats["accepted"] or 0
+    pending_donors = stats["pending"] or 0
+    declined_donors = stats["declined"] or 0
+
+    # Donor details
+    cursor.execute("""
+        SELECT
+            dr.donor_id,
+            u.name AS donor_name,
+            u.blood_group AS donor_blood_group,
+            u.phone AS donor_phone,
+            u.city AS donor_city,
+            u.is_available AS donor_available,
+            dr.response,
+            dr.responded_at
+        FROM donor_responses dr
+        LEFT JOIN users u
+            ON dr.donor_id = u.id
+        WHERE dr.request_id = %s
+        ORDER BY dr.id DESC
+    """, (request_id,))
+
+    donor_responses = cursor.fetchall()
+
+    cursor.close()
+    db.close()
+
+    return render_template(
+        "admin_request_details.html",
+        blood_request=blood_request,
+        total_donors_notified=total_donors_notified,
+        accepted_donors=accepted_donors,
+        pending_donors=pending_donors,
+        declined_donors=declined_donors,
+        donor_responses=donor_responses
+    )
